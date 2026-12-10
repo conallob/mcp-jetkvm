@@ -132,7 +132,7 @@ func TestJWTVerifier(t *testing.T) {
 		{"HS256 keyed with the public key", func() string {
 			// The classic algorithm-confusion attack: the public key, which
 			// anyone can fetch, used as an HMAC secret.
-			secret := []byte(idp.key.PublicKey.N.String())
+			secret := []byte(idp.key.N.String())
 			signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: secret}, nil)
 			if err != nil {
 				t.Fatal(err)
