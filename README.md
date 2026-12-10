@@ -120,28 +120,50 @@ This server can send keystrokes to the connected machines and boot them from mou
 |----------|-----------|
 | `none` (default) | No authentication. Refused unless the listen address is loopback (`127.0.0.1`, `::1`, `localhost`). |
 | `bearer` | Requests must carry `Authorization: Bearer <token>`. The token is read from `JETKVM_MCP_BEARER_TOKEN` (at least 16 characters, so it never appears in `ps`). |
-| `oauth2` | Requests must carry an OAuth 2.0 access token from an external authorization server. The server is a resource server: it validates tokens by [introspection (RFC 7662)](https://www.rfc-editor.org/rfc/rfc7662) and publishes [protected resource metadata (RFC 9728)](https://www.rfc-editor.org/rfc/rfc9728) so MCP clients can discover where to get a token. |
+| `oauth2` | Requests must carry an OAuth 2.0 access token from an external authorization server. The server is a resource server: it never issues tokens. It verifies them and publishes [protected resource metadata (RFC 9728)](https://www.rfc-editor.org/rfc/rfc9728) so MCP clients (Claude Code, for one) can discover where to sign in. |
 
-OAuth 2.0 flags (all but the last two are required; the client secret is read from `JETKVM_MCP_OAUTH_CLIENT_SECRET`):
+Most setups need two flags, `--oauth-issuer` (the authorization server) and `--oauth-resource` (this server's public MCP URL):
+
+```sh
+mcp-jetkvm --http :8080 --auth oauth2 \
+  --oauth-issuer https://idp.example \
+  --oauth-resource https://kvm.example/mcp
+```
+
+Tokens are checked in one of two ways:
+
+- **Signed JWTs (the default).** The server finds the issuer's signing keys from its metadata ([OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html) or [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414), which must name the same issuer) and verifies the signature, issuer, expiry and audience with [go-oidc](https://github.com/coreos/go-oidc). Only RS256, PS256 and ES256 are accepted. A token must name an accepted audience (`--oauth-resource` unless `--oauth-audience` is set) and must expire. Keys are cached and rotated by go-oidc.
+- **Introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)).** Set `--oauth-introspection-url` for opaque tokens, or to see revocation at once; each request then asks the authorization server, with no caching.
 
 | Flag | Description |
 |------|-------------|
-| `--oauth-introspection-url` | The authorization server's introspection endpoint. |
-| `--oauth-issuer` | Authorization server URL, advertised to clients. |
-| `--oauth-resource` | This server's public MCP URL, e.g. `https://kvm.example/mcp`. A token that names an audience must name this. |
-| `--oauth-client-id` | Client ID this server uses to call the introspection endpoint. |
+| `--oauth-issuer` | Required. Authorization server URL, advertised to clients. |
+| `--oauth-resource` | Required. This server's public MCP URL, e.g. `https://kvm.example/mcp`. |
+| `--oauth-audience` | Space-separated values a token's `aud` may be; one is enough. Default: `--oauth-resource`. |
+| `--oauth-token-issuer` | The `iss` tokens carry, if it is not `--oauth-issuer`. |
+| `--oauth-jwks-url` | Where the signing keys are, to skip discovery. |
+| `--oauth-introspection-url` | Check tokens by introspection instead (an alternative to `--oauth-jwks-url`). |
+| `--oauth-client-id` | Client ID this server uses to call the introspection endpoint; the secret is read from `JETKVM_MCP_OAUTH_CLIENT_SECRET`. |
 | `--oauth-scope` | Space-separated scopes every token must have. |
 
+All URLs must be `https`; plain `http` is only accepted for a loopback host. Discovery happens on the first request, so the server starts even if the authorization server is down, and until it is reachable requests fail with 500 (the cause is logged, not returned) rather than 401.
+
+#### Cloudflare Access
+
+Access can act as the OAuth authorization server for an application (its "managed OAuth", a beta feature). Set the issuer to your team domain and the audience to the application's AUD tag:
+
 ```sh
-export JETKVM_MCP_OAUTH_CLIENT_SECRET=...
 mcp-jetkvm --http :8080 --auth oauth2 \
-  --oauth-introspection-url https://idp.example/oauth2/introspect \
-  --oauth-issuer https://idp.example \
+  --oauth-issuer https://<team>.cloudflareaccess.com \
   --oauth-resource https://kvm.example/mcp \
-  --oauth-client-id mcp-jetkvm --oauth-scope kvm
+  --oauth-audience <application AUD tag>
 ```
 
-The server does not terminate TLS. Put it behind a TLS-terminating proxy (or a private network such as Tailscale) when using `bearer` or `oauth2` off the local machine, since tokens are sent in the clear otherwise. Each request is introspected, with no caching. If the introspection endpoint cannot be reached, requests fail with 500 (the cause is logged, not returned).
+If discovery does not find the keys, point at them directly with `--oauth-jwks-url https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`; if tokens carry another `iss`, set `--oauth-token-issuer`. These values come from Cloudflare's documentation, not from a live test. A refused token is logged with the reason (the issuer or audience it carried against what was expected, never the token itself), so a mismatch shows up in the server's log.
+
+Other providers (Google, Keycloak, Auth0, Okta, Authentik, Dex ...) usually work with the two flags above; set `--oauth-audience` to the API identifier they put in `aud`.
+
+The server does not terminate TLS. Put it behind a TLS-terminating proxy (or a private network such as Tailscale) when using `bearer` or `oauth2` off the local machine, since tokens are sent in the clear otherwise. 
 
 With `--auth none`, requests that arrive on a loopback address with a non-local `Host` header are rejected, to stop DNS rebinding. That check is off when `bearer` or `oauth2` is on, so a reverse proxy on the same machine can forward for its public name.
 

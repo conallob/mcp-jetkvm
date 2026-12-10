@@ -46,20 +46,39 @@ func (o HTTPOptions) Validate() error {
 			return fmt.Errorf("--auth bearer needs a token of at least %d characters in JETKVM_MCP_BEARER_TOKEN", minBearerTokenLength)
 		}
 	case AuthOAuth2:
-		for name, value := range map[string]string{
-			"--oauth-introspection-url": o.OAuth.IntrospectionURL,
-			"--oauth-issuer":            o.OAuth.Issuer,
-			"--oauth-resource":          o.OAuth.Resource,
-		} {
-			if value == "" {
-				return fmt.Errorf("--auth oauth2 needs %s", name)
-			}
-		}
-		if _, err := url.Parse(o.OAuth.Resource); err != nil {
-			return fmt.Errorf("--oauth-resource: %w", err)
-		}
+		return o.OAuth.validate()
 	default:
 		return fmt.Errorf("unknown --auth %q: want none, bearer or oauth2", o.Auth)
+	}
+	return nil
+}
+
+// validate checks the OAuth options without touching the network.
+func (o OAuthOptions) validate() error {
+	for name, value := range map[string]string{
+		"--oauth-issuer":   o.Issuer,
+		"--oauth-resource": o.Resource,
+	} {
+		if value == "" {
+			return fmt.Errorf("--auth oauth2 needs %s", name)
+		}
+	}
+	for name, value := range map[string]string{
+		"--oauth-issuer":            o.Issuer,
+		"--oauth-resource":          o.Resource,
+		"--oauth-token-issuer":      o.TokenIssuer,
+		"--oauth-jwks-url":          o.JWKSURL,
+		"--oauth-introspection-url": o.IntrospectionURL,
+	} {
+		if value == "" {
+			continue
+		}
+		if err := checkURL(value); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if o.IntrospectionURL != "" && o.JWKSURL != "" {
+		return errors.New("--oauth-introspection-url and --oauth-jwks-url are alternatives: set one")
 	}
 	return nil
 }
@@ -69,6 +88,10 @@ func isLoopbackAddr(addr string) bool {
 	if err != nil || host == "" {
 		return false
 	}
+	return isLoopbackHost(host)
+}
+
+func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
 	}
