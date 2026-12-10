@@ -37,6 +37,30 @@ func TestParseOptions(t *testing.T) {
 		}
 	})
 
+	t.Run("oauth2 with only an issuer, a resource and an audience", func(t *testing.T) {
+		opts, _, err := parseOptions([]string{
+			"--http", ":8080", "--auth", "oauth2",
+			"--oauth-issuer", "https://team.cloudflareaccess.com",
+			"--oauth-resource", "https://kvm.example/mcp",
+			"--oauth-audience", "aud-tag-1 aud-tag-2",
+			"--oauth-token-issuer", "https://kvm.example",
+			"--oauth-jwks-url", "https://team.cloudflareaccess.com/cdn-cgi/access/certs",
+		}, env(nil), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := jetkvm.OAuthOptions{
+			Issuer:      "https://team.cloudflareaccess.com",
+			Resource:    "https://kvm.example/mcp",
+			Audiences:   []string{"aud-tag-1", "aud-tag-2"},
+			TokenIssuer: "https://kvm.example",
+			JWKSURL:     "https://team.cloudflareaccess.com/cdn-cgi/access/certs",
+		}
+		if !reflect.DeepEqual(opts.HTTP.OAuth, want) {
+			t.Fatalf("got %+v, want %+v", opts.HTTP.OAuth, want)
+		}
+	})
+
 	t.Run("oauth2 flags and secret", func(t *testing.T) {
 		opts, _, err := parseOptions([]string{
 			"--http", ":8080", "--auth", "oauth2",

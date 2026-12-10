@@ -24,7 +24,8 @@ const (
 	// AuthBearer accepts requests carrying one shared bearer token.
 	AuthBearer AuthMode = "bearer"
 	// AuthOAuth2 accepts OAuth 2.0 access tokens issued by an external
-	// authorization server, checked by token introspection (RFC 7662).
+	// authorization server: signed JWTs checked against its published keys, or
+	// opaque tokens checked by introspection (RFC 7662).
 	AuthOAuth2 AuthMode = "oauth2"
 )
 
@@ -35,13 +36,24 @@ const minBearerTokenLength = 16
 // server: it never issues tokens, and tells clients which authorization server
 // does through its protected resource metadata (RFC 9728).
 type OAuthOptions struct {
-	// IntrospectionURL is the authorization server's token introspection endpoint.
-	IntrospectionURL string
-	// Issuer is the authorization server URL advertised to clients.
+	// Issuer is the authorization server URL advertised to clients. Unless
+	// JWKSURL or IntrospectionURL is set, its metadata (OpenID Connect Discovery
+	// or RFC 8414) says where the signing keys are.
 	Issuer string
-	// Resource is this server's public MCP URL, e.g. https://host/mcp. Tokens
-	// that name an audience must name this.
+	// Resource is this server's public MCP URL, e.g. https://host/mcp.
 	Resource string
+	// Audiences are the values a token's "aud" may name, any one of which is
+	// enough. A JWT must name one; the default is Resource. Cloudflare Access
+	// puts the application's AUD tag here.
+	Audiences []string
+	// TokenIssuer is the "iss" that tokens carry, when it is not Issuer (some
+	// providers advertise one URL and sign with another).
+	TokenIssuer string
+	// JWKSURL is where the signing keys are, to skip discovery.
+	JWKSURL string
+	// IntrospectionURL, if set, makes the server check opaque tokens by
+	// introspection instead of verifying JWTs.
+	IntrospectionURL string
 	// ClientID and ClientSecret authenticate this server to the introspection endpoint.
 	ClientID     string
 	ClientSecret string
@@ -62,10 +74,19 @@ func bearerVerifier(want string) auth.TokenVerifier {
 	}
 }
 
-// verifier checks tokens by introspection. Scope and expiry are enforced by
+// verifier returns the token check for these options: introspection if an
+// endpoint is configured, otherwise JWT verification.
+func (o OAuthOptions) verifier() auth.TokenVerifier {
+	if o.IntrospectionURL != "" {
+		return o.introspectionVerifier()
+	}
+	return o.jwtVerifier()
+}
+
+// introspectionVerifier checks tokens by introspection. Scope and expiry are enforced by
 // auth.RequireBearerToken from the TokenInfo returned here; the audience, which
 // the SDK does not know about, is checked here.
-func (o OAuthOptions) verifier() auth.TokenVerifier {
+func (o OAuthOptions) introspectionVerifier() auth.TokenVerifier {
 	client := &http.Client{Timeout: 5 * time.Second}
 	return func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		result, err := o.introspect(ctx, client, token)

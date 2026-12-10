@@ -46,9 +46,12 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 		showVer          = fs.Bool("version", false, "print the version and exit")
 		addr             = fs.String("http", "", "serve MCP over HTTP on this address (e.g. 127.0.0.1:8080) at /mcp, instead of stdio")
 		auth             = fs.String("auth", "none", "HTTP authentication: none (loopback only), bearer or oauth2")
-		introspectionURL = fs.String("oauth-introspection-url", "", "oauth2: the authorization server's token introspection endpoint")
-		issuer           = fs.String("oauth-issuer", "", "oauth2: authorization server URL advertised to clients")
+		issuer           = fs.String("oauth-issuer", "", "oauth2: authorization server URL, advertised to clients; its metadata says where the signing keys are")
 		resource         = fs.String("oauth-resource", "", "oauth2: this server's public MCP URL, e.g. https://host/mcp")
+		audience         = fs.String("oauth-audience", "", "oauth2: space-separated values a token's aud may be, one is enough (default: --oauth-resource); Cloudflare Access: the application's AUD tag")
+		tokenIssuer      = fs.String("oauth-token-issuer", "", "oauth2: the iss that tokens carry, if not --oauth-issuer")
+		jwksURL          = fs.String("oauth-jwks-url", "", "oauth2: where the signing keys are, to skip discovery")
+		introspectionURL = fs.String("oauth-introspection-url", "", "oauth2: check opaque tokens at this introspection endpoint, instead of verifying JWTs")
 		clientID         = fs.String("oauth-client-id", "", "oauth2: client ID for the introspection endpoint")
 		scopes           = fs.String("oauth-scope", "", "oauth2: space-separated scopes every token must have")
 	)
@@ -69,14 +72,25 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 			Auth:        jetkvm.AuthMode(*auth),
 			BearerToken: getenv("JETKVM_MCP_BEARER_TOKEN"),
 			OAuth: jetkvm.OAuthOptions{
-				IntrospectionURL: *introspectionURL,
 				Issuer:           *issuer,
 				Resource:         *resource,
+				Audiences:        fields(*audience),
+				TokenIssuer:      *tokenIssuer,
+				JWKSURL:          *jwksURL,
+				IntrospectionURL: *introspectionURL,
 				ClientID:         *clientID,
 				ClientSecret:     getenv("JETKVM_MCP_OAUTH_CLIENT_SECRET"),
-				Scopes:           strings.Fields(*scopes),
+				Scopes:           fields(*scopes),
 			},
 		}
 	}
 	return opts, false, nil
+}
+
+// fields splits a space-separated flag value; an unset flag is nil, not empty.
+func fields(value string) []string {
+	if f := strings.Fields(value); len(f) > 0 {
+		return f
+	}
+	return nil
 }
